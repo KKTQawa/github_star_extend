@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "GitHub Star Notes",
+  "version": "1.0",
+  "description": "为 GitHub Star 项目添加自定义说明文字",
+  "permissions": [
+    "storage",
+    "contextMenus",
+    "tabs"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://github.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    }
+  ],
+  "icons": {
+    "16": "icon.png",
+    "48": "icon.png",
+    "128": "icon.png"
+  }
+}
