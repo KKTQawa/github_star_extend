@@ -1,608 +1,213 @@
-const STORAGE_KEY = "github-star-notes";
-const TOOLTIP_ID = "star-note-tooltip";
-const DIALOG_ID = "star-note-dialog-overlay";
-const REPO_LINK_SELECTOR = 'a[href^="/"][href*="/"]';
-const DEBUG_PREFIX = "[GitHub Star Notes][content]";
+// GitHub Star Notes - Content Script
+
+const STORAGE_KEY_PREFIX = 'github_star_note_';
 
 let tooltip = null;
-let notesCache = {};
-let observer = null;
-let lastPageUrl = "";
-let locationCheckTimer = null;
-let locationWatcherBound = false;
 
-function debugLog(message, details) {
-  if (details === undefined) {
-    console.log(`${DEBUG_PREFIX} ${message}`);
-    return;
-  }
+let initialized = false;
 
-  console.log(`${DEBUG_PREFIX} ${message}`, details);
-}
+const createTooltip = () => {
+  const el = document.createElement('div');
+  el.className = 'github-star-note-tooltip';
 
-function isStarPage(url = window.location.href) {
-  try {
-    const parsedUrl = new URL(url);
-    const pathParts = parsedUrl.pathname.split("/").filter(Boolean);
-
-    if (
-      parsedUrl.origin === "https://github.com" &&
-      pathParts.length === 1 &&
-      parsedUrl.searchParams.get("tab") === "stars"
-    ) {
-      return true;
-    }
-
-    return (
-      parsedUrl.origin === "https://github.com" &&
-      pathParts[0] === "stars" &&
-      Boolean(pathParts[1]) &&
-      pathParts[2] === "lists" &&
-      Boolean(pathParts[3])
-    );
-  } catch {
-    return false;
-  }
-}
-
-function getPageUsername(url = window.location.href) {
-  const parsedUrl = new URL(url);
-  const pathParts = parsedUrl.pathname.split("/").filter(Boolean);
-
-  if (pathParts[0] === "stars" && pathParts[1] && pathParts[2] === "lists") {
-    return pathParts[1];
-  }
-
-  return pathParts[0] || "";
-}
-
-function getRepoProjectName(linkUrl) {
-  const parsedUrl = new URL(linkUrl, window.location.origin);
-  const pathParts = parsedUrl.pathname.split("/").filter(Boolean);
-
-  if (pathParts.length < 2) {
-    return "";
-  }
-
-  return pathParts[1];
-}
-
-function buildNoteKey(pageUsername, projectName) {
-  return `${pageUsername}+${projectName}`;
-}
-
-function isRepoHomeUrl(linkUrl) {
-  try {
-    const parsedUrl = new URL(linkUrl, window.location.origin);
-    const pathParts = parsedUrl.pathname.split("/").filter(Boolean);
-
-    return (
-      parsedUrl.origin === "https://github.com" &&
-      pathParts.length === 2 &&
-      !parsedUrl.search &&
-      !parsedUrl.hash
-    );
-  } catch {
-    return false;
-  }
-}
-
-function loadNotes() {
-  return new Promise((resolve) => {
-    chrome.storage.local.get(STORAGE_KEY, (result) => {
-      resolve(result[STORAGE_KEY] || {});
-    });
-  });
-}
-
-function saveNotes(notes) {
-  return new Promise((resolve) => {
-    chrome.storage.local.set({ [STORAGE_KEY]: notes }, resolve);
-  });
-}
-
-async function refreshNotesCache() {
-  notesCache = await loadNotes();
-  debugLog("refreshNotesCache", {
-    noteKeys: Object.keys(notesCache),
-    count: Object.keys(notesCache).length,
-  });
-}
-
-async function saveNote(noteKey, note) {
-  const nextNotes = { ...notesCache };
-
-  if (note) {
-    nextNotes[noteKey] = note;
-  } else {
-    delete nextNotes[noteKey];
-  }
-
-  notesCache = nextNotes;
-  await saveNotes(nextNotes);
-  debugLog("saveNote", {
-    noteKey,
-    hasNote: Boolean(note),
-    noteLength: note.length,
-  });
-}
-
-function ensureTooltip() {
-  if (tooltip?.isConnected) {
-    debugLog("ensureTooltip reuse existing tooltip");
-    return tooltip;
-  }
-
-  tooltip = document.createElement("div");
-  tooltip.id = TOOLTIP_ID;
-  tooltip.style.cssText = `
-    position: fixed;
-    z-index: 2147483647;
-    max-width: 360px;
-    padding: 8px 12px;
-    border-radius: 8px;
-    background: rgba(33, 38, 45, 0.96);
-    color: #f0f6fc;
-    font-size: 12px;
-    line-height: 1.5;
-    box-shadow: 0 10px 30px rgba(1, 4, 9, 0.35);
-    pointer-events: none;
-    white-space: pre-wrap;
-    display: none;
-  `;
-  document.documentElement.appendChild(tooltip);
-  debugLog("ensureTooltip create tooltip");
-  return tooltip;
-}
-
-function hideTooltip() {
-  if (tooltip) {
-    tooltip.style.display = "none";
-    debugLog("hideTooltip");
-  }
-}
-
-function positionTooltip(event) {
-  if (!tooltip || tooltip.style.display === "none") {
-    return;
-  }
-
-  const margin = 12;
-  const tooltipRect = tooltip.getBoundingClientRect();
-  const maxLeft = window.innerWidth - tooltipRect.width - margin;
-  const maxTop = window.innerHeight - tooltipRect.height - margin;
-  const left = Math.min(event.clientX + margin, Math.max(margin, maxLeft));
-  const top = Math.min(event.clientY + margin, Math.max(margin, maxTop));
-
-  tooltip.style.left = `${left}px`;
-  tooltip.style.top = `${top}px`;
-}
-
-function showTooltip(note, event) {
-  const currentTooltip = ensureTooltip();
-  currentTooltip.textContent = note;
-  currentTooltip.style.display = "block";
-  debugLog("showTooltip", {
-    noteLength: note.length,
-    mouseX: event.clientX,
-    mouseY: event.clientY,
-  });
-  positionTooltip(event);
-}
-
-function isRepoLink(link) {
-  if (!(link instanceof HTMLAnchorElement)) {
-    return false;
-  }
-
-  if (!isRepoHomeUrl(link.href)) {
-    return false;
-  }
-
-  return true;
-}
-
-function decorateRepoLink(link) {
-  if (!isRepoLink(link) || link.dataset.starNoteBound === "true") {
-    if (link.dataset.starNoteBound === "true") {
-      debugLog("decorateRepoLink skip already bound", { href: link.href });
-    }
-    return;
-  }
-
-  link.dataset.starNoteBound = "true";
-
-  link.addEventListener("mouseenter", (event) => {
-    const noteKey = link.dataset.starNoteKey;
-    const note = noteKey ? notesCache[noteKey] : "";
-    debugLog("link mouseenter", {
-      href: link.href,
-      noteKey,
-      hasNote: Boolean(note),
-    });
-    if (!note) {
-      hideTooltip();
-      return;
-    }
-
-    showTooltip(note, event);
+  Object.assign(el.style, {
+    position: 'fixed',
+    backgroundColor: '#333',
+    color: 'white',
+    padding: '8px',
+    borderRadius: '4px',
+    fontSize: '12px',
+    zIndex: '2147483647',
+    boxShadow: '0 2px 8px rgba(0,0,0,0.2)',
+    pointerEvents: 'none',
+    display: 'none'
   });
 
-  link.addEventListener("mousemove", (event) => {
-    positionTooltip(event);
+  document.body.appendChild(el);
+  //console.log('create', el);
+  return el;
+};
+
+const showTooltip = (element, text) => {
+  if (!tooltip) tooltip = createTooltip();
+
+  tooltip.textContent = text;
+  tooltip.style.display = 'block';
+
+  const rect = element.getBoundingClientRect();
+
+  requestAnimationFrame(() => {
+    const w = tooltip.offsetWidth;
+    const h = tooltip.offsetHeight;
+
+    tooltip.style.left = `${rect.left + rect.width / 2 - w / 2}px`;
+    tooltip.style.top = `${rect.top - h - 10}px`;
   });
+  //console.log('tooltip', tooltip);
+};
 
-  link.addEventListener("mouseleave", () => {
-    debugLog("link mouseleave", { href: link.href });
-    hideTooltip();
-  });
-  link.addEventListener("blur", () => {
-    debugLog("link blur", { href: link.href });
-    hideTooltip();
-  });
-}
+const hideTooltip = () => {
+  if (tooltip) tooltip.style.display = 'none';
+};
 
-function bindPageLinks() {
-  if (!isStarPage()) {
-    debugLog("bindPageLinks skip because current page is not star page", {
-      url: window.location.href,
-    });
-    return;
-  }
+const getProjectInfo = (element) => {
 
-  const pageUsername = getPageUsername();
-  let scanned = 0;
-  let matched = 0;
-  let bound = 0;
+    const container = element.closest('.d-inline-block');
+    //console.log('container', container);
+  const link = container?.querySelector('a[href]') || element.querySelector?.('a[href]');
 
-  document.querySelectorAll(REPO_LINK_SELECTOR).forEach((link) => {
-    scanned += 1;
-    if (!isRepoLink(link)) {
-      return;
-    }
+  if (!link) return { repoName: '', repoUrl: '' };
 
-    matched += 1;
-    const projectName = getRepoProjectName(link.href);
-    if (!projectName) {
-      return;
-    }
+  const href = link.getAttribute('href');
+  const href2 = link.href; 
+// console.log('href', href);
+// console.log('href2', href2);
+  const match = href.match(/^\/([^\/]+)\/([^\/]+)/);
+  if (!match) return { repoName: '', repoUrl: href };
 
-    link.dataset.starNoteKey = buildNoteKey(pageUsername, projectName);
-    if (link.dataset.starNoteBound !== "true") {
-      bound += 1;
-    }
-    decorateRepoLink(link);
-  });
+  return {
+    repoName: `${match[1]} / ${match[2]}`,
+    repoUrl: href2
+  };
+};
 
-  debugLog("bindPageLinks completed", {
-    url: window.location.href,
-    pageUsername,
-    scanned,
-    matched,
-    newlyBound: bound,
-  });
-}
-
-function closeDialog() {
-  const dialog = document.getElementById(DIALOG_ID);
-  if (dialog) {
-    dialog.remove();
-    debugLog("closeDialog remove existing dialog");
-  }
-}
-
-function createInputDialog({ noteKey, repoLabel, currentNote }) {
-  closeDialog();
-  debugLog("createInputDialog", {
-    noteKey,
-    repoLabel,
-    hasExistingNote: Boolean(currentNote),
-  });
-
-  const overlay = document.createElement("div");
-  overlay.id = DIALOG_ID;
-  overlay.style.cssText = `
-    position: fixed;
-    inset: 0;
-    z-index: 2147483647;
-    background: rgba(1, 4, 9, 0.55);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 16px;
-  `;
-
-  const dialog = document.createElement("div");
-  dialog.style.cssText = `
-    width: min(460px, 100%);
-    background: #ffffff;
-    color: #24292f;
-    border-radius: 12px;
-    padding: 20px;
-    box-shadow: 0 24px 60px rgba(1, 4, 9, 0.25);
-  `;
-
-  const title = document.createElement("div");
-  title.textContent = `为 ${repoLabel} 添加说明`;
-  title.style.cssText = "font-size: 16px; font-weight: 600; margin-bottom: 8px;";
-
-  const desc = document.createElement("div");
-  desc.textContent = `存储键：${noteKey}`;
-  desc.style.cssText = "font-size: 12px; color: #57606a; margin-bottom: 12px;";
-
-  const textarea = document.createElement("textarea");
-  textarea.value = currentNote || "";
-  textarea.placeholder = "输入自定义说明，留空并保存可删除说明";
-  textarea.style.cssText = `
-    width: 100%;
-    min-height: 120px;
-    resize: vertical;
-    box-sizing: border-box;
-    padding: 10px 12px;
-    font-size: 14px;
-    line-height: 1.5;
-    border: 1px solid #d0d7de;
-    border-radius: 8px;
-    outline: none;
-  `;
-
-  const actions = document.createElement("div");
-  actions.style.cssText = "display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px;";
-
-  const cancelBtn = document.createElement("button");
-  cancelBtn.type = "button";
-  cancelBtn.textContent = "取消";
-  cancelBtn.style.cssText = `
-    border: 1px solid #d0d7de;
-    background: #f6f8fa;
-    color: #24292f;
-    border-radius: 6px;
-    padding: 6px 14px;
-    cursor: pointer;
-  `;
-
-  const saveBtn = document.createElement("button");
-  saveBtn.type = "button";
-  saveBtn.textContent = "保存";
-  saveBtn.style.cssText = `
-    border: none;
-    background: #2da44e;
-    color: #ffffff;
-    border-radius: 6px;
-    padding: 6px 14px;
-    cursor: pointer;
-  `;
-
-  cancelBtn.addEventListener("click", closeDialog);
-  overlay.addEventListener("click", (event) => {
-    if (event.target === overlay) {
-      debugLog("dialog overlay click close");
-      closeDialog();
-    }
-  });
-
-  textarea.addEventListener("keydown", async (event) => {
-    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
-      event.preventDefault();
-      await handleSave();
-    }
-  });
-
-  async function handleSave() {
-    const nextNote = textarea.value.trim();
-    debugLog("dialog save", {
-      noteKey,
-      repoLabel,
-      noteLength: nextNote.length,
-    });
-    await saveNote(noteKey, nextNote);
-    bindPageLinks();
-    closeDialog();
-  }
-
-  saveBtn.addEventListener("click", handleSave);
-
-  actions.append(cancelBtn, saveBtn);
-  dialog.append(title, desc, textarea, actions);
-  overlay.appendChild(dialog);
-  document.body.appendChild(overlay);
-  textarea.focus();
-}
-
-function findLinkByUrl(linkUrl) {
-  const normalized = new URL(linkUrl, window.location.origin).href;
-  const result = Array.from(document.querySelectorAll(REPO_LINK_SELECTOR)).find(
-    (link) => link.href === normalized && isRepoLink(link)
+const isAllowedPage = () => {
+  const url = window.location.href;
+  return (
+    url.includes('github.com/KKTQawa?tab=stars') ||
+    url.includes('github.com/stars/KKTQawa/lists/')
   );
-  debugLog("findLinkByUrl", {
-    linkUrl,
-    normalized,
-    found: Boolean(result),
-  });
-  return result;
-}
+};
 
-function openNoteDialogFromLink(linkUrl) {
-  debugLog("openNoteDialogFromLink", {
-    pageUrl: window.location.href,
-    linkUrl,
-  });
-  if (!isStarPage()) {
-    debugLog("openNoteDialogFromLink skip because current page is not star page", {
-      pageUrl: window.location.href,
-    });
-    return;
-  }
+const init = () => {
+  if (initialized) return;
+  initialized = true;
 
-  const targetLink = findLinkByUrl(linkUrl);
-  if (!targetLink) {
-    debugLog("openNoteDialogFromLink skip because target link was not found", {
-      linkUrl,
-    });
-    return;
-  }
+  if (!isAllowedPage()) return;
 
-  const pageUsername = getPageUsername();
-  const projectName = getRepoProjectName(targetLink.href);
-  if (!pageUsername || !projectName) {
-    return;
-  }
+  document.addEventListener('mouseenter', async (e) => {
 
-  const noteKey = buildNoteKey(pageUsername, projectName);
-  const repoLabel = `${pageUsername}/${projectName}`;
-  debugLog("openNoteDialogFromLink resolved target", {
-    pageUsername,
-    projectName,
-    noteKey,
-    repoLabel,
-  });
-  createInputDialog({
-    noteKey,
-    repoLabel,
-    currentNote: notesCache[noteKey] || "",
-  });
-}
+    const target = e.target;
+    if (!(target instanceof Element)) return;
 
-function notifyBackgroundPageState() {
-  debugLog("notifyBackgroundPageState", {
-    url: window.location.href,
-    isStarPage: isStarPage(),
-  });
-  chrome.runtime.sendMessage({
-    action: "star-page-state",
-    url: window.location.href,
-  });
-}
+    // const frame = document.querySelector('#user-profile-frame');
+    // if (!frame) return;
 
-async function activateForCurrentPage() {
-  debugLog("activateForCurrentPage start", {
-    url: window.location.href,
-    isStarPage: isStarPage(),
-  });
-  hideTooltip();
-  closeDialog();
+    // if (!frame.contains(target)){
+    //   console.log('target not in frame');
+    //   return;
+    // } 
 
-  if (!isStarPage()) {
-    debugLog("activateForCurrentPage stop because page is not supported", {
-      url: window.location.href,
-    });
-    return;
-  }
+    const el = target.closest('.d-inline-block');
+    if (!el) return;
 
-  await refreshNotesCache();
-  ensureTooltip();
-  bindPageLinks();
-  debugLog("activateForCurrentPage done", {
-    url: window.location.href,
-  });
-}
+    //console.log('el', el);
 
-function handleUrlChange() {
-  const currentUrl = window.location.href;
-  if (currentUrl === lastPageUrl) {
-    return;
-  }
-
-  debugLog("handleUrlChange", {
-    previousUrl: lastPageUrl,
-    currentUrl,
-  });
-  lastPageUrl = currentUrl;
-  activateForCurrentPage();
-  notifyBackgroundPageState();
-}
-
-function startLocationWatcher() {
-  if (locationCheckTimer) {
-    debugLog("startLocationWatcher skip because watcher already exists");
-    return;
-  }
-
-  const wrappedHandler = () => window.setTimeout(handleUrlChange, 0);
-  const originalPushState = history.pushState;
-  const originalReplaceState = history.replaceState;
-
-  history.pushState = function pushState(...args) {
-    const result = originalPushState.apply(this, args);
-    debugLog("history.pushState", { args });
-    wrappedHandler();
-    return result;
-  };
-
-  history.replaceState = function replaceState(...args) {
-    const result = originalReplaceState.apply(this, args);
-    debugLog("history.replaceState", { args });
-    wrappedHandler();
-    return result;
-  };
-
-  if (!locationWatcherBound) {
-    window.addEventListener("popstate", wrappedHandler);
-    debugLog("addEventListener popstate");
-    window.addEventListener("hashchange", wrappedHandler);
-    debugLog("addEventListener hashchange");
-    locationWatcherBound = true;
-  }
-
-  locationCheckTimer = window.setInterval(handleUrlChange, 800);
-  debugLog("startLocationWatcher interval created", { intervalMs: 800 });
-}
-
-function startDomObserver() {
-  if (observer) {
-    debugLog("startDomObserver skip because observer already exists");
-    return;
-  }
-
-  observer = new MutationObserver(() => {
-    if (isStarPage()) {
-      debugLog("MutationObserver callback on supported page", {
-        url: window.location.href,
-      });
-      bindPageLinks();
+    const { repoName } = getProjectInfo(el);
+    if (!repoName) {
+      console.log('repoName is empty');
+      return;
     }
-  });
 
-  observer.observe(document.documentElement, {
-    childList: true,
-    subtree: true,
-  });
-  debugLog("startDomObserver observe documentElement");
-}
+    const storageKey = STORAGE_KEY_PREFIX + repoName;
+    const note = await chrome.storage.local.get(storageKey);
+    const noteText = note[storageKey] || '点击右键编辑说明文字';
 
-chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName !== "local" || !changes[STORAGE_KEY]) {
-    return;
-  }
+    showTooltip(el, noteText);
+    //console.log('showTooltip', noteText);
+  }, true);
 
-  notesCache = changes[STORAGE_KEY].newValue || {};
-  debugLog("storage.onChanged", {
-    noteKeys: Object.keys(notesCache),
-    count: Object.keys(notesCache).length,
-  });
-});
+  document.addEventListener('mouseleave', (e) => {
+    const target = e.target;
+    if (!(target instanceof Element)) return;
 
-chrome.runtime.onMessage.addListener((message) => {
-  if (message?.action !== "open-note-dialog") {
-    return;
-  }
+    // const frame = document.querySelector('#user-profile-frame');
+    // if (!frame) return;
 
-  debugLog("runtime.onMessage open-note-dialog", message);
-  openNoteDialogFromLink(message.linkUrl);
-});
+    // if (!frame.contains(target)) return;
 
-function boot() {
-  debugLog("boot", {
-    readyState: document.readyState,
-    url: window.location.href,
-  });
-  startLocationWatcher();
-  startDomObserver();
-  handleUrlChange();
-}
+    const el = target.closest('h3 a, .repo a, .d-inline-block');
+    if (!el) return;
 
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", boot, { once: true });
+    hideTooltip();
+    console.log('hideTooltip');
+  }, true);
+
+  document.addEventListener('contextmenu', async (e) => {
+    const target = e.target;
+    if (!(target instanceof Element)) return;
+
+    const el = target.closest('h3 a, .repo a, .d-inline-block');
+    if (!el) return;
+
+    const { repoName } = getProjectInfo(el);
+    if (!repoName) return;
+
+    e.preventDefault();
+
+    const storageKey = STORAGE_KEY_PREFIX + repoName;
+    const result = await chrome.storage.local.get(storageKey);
+    const currentNote = result[storageKey] || '';
+
+    const dialog = document.createElement('div');
+    Object.assign(dialog.style, {
+      position: 'fixed',
+      top: '50%',
+      left: '50%',
+      transform: 'translate(-50%, -50%)',
+      backgroundColor: 'white',
+      padding: '20px',
+      borderRadius: '8px',
+      boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
+      zIndex: '10001',
+      minWidth: '300px'
+    });
+
+    dialog.innerHTML = `
+      <h3 style="margin-top: 0;">编辑说明文字</h3>
+      <p>项目: ${repoName}</p>
+      <textarea id="${STORAGE_KEY_PREFIX}-note" style="width:100%;height:100px;">${currentNote}</textarea>
+      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:10px;">
+        <button id="${STORAGE_KEY_PREFIX}-cancel">取消</button>
+        <button id="${STORAGE_KEY_PREFIX}-save">保存</button>
+      </div>
+    `;
+
+    document.body.appendChild(dialog);
+
+    dialog.querySelector(`#${STORAGE_KEY_PREFIX}-cancel`).onclick = () => dialog.remove();
+
+    dialog.querySelector(`#${STORAGE_KEY_PREFIX}-save`).onclick = async () => {
+      const newNote = dialog.querySelector(`#${STORAGE_KEY_PREFIX}-note`).value;
+
+      await chrome.storage.local.set({
+        [storageKey]: newNote
+      });
+
+      dialog.remove();
+
+      const msg = document.createElement('div');
+      Object.assign(msg.style, {
+        position: 'fixed',
+        top: '20px',
+        right: '20px',
+        backgroundColor: '#28a745',
+        color: 'white',
+        padding: '10px 20px',
+        borderRadius: '4px',
+        zIndex: '10002'
+      });
+
+      msg.textContent = '说明文字已保存';
+      document.body.appendChild(msg);
+
+      setTimeout(() => msg.remove(), 3000);
+    };
+  }, true);
+};
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', init);
 } else {
-  boot();
+  init();
 }
