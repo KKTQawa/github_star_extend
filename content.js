@@ -105,7 +105,7 @@ const init = () => {
 
     const { repoName } = getProjectInfo(el);
     if (!repoName) {
-      console.log('repoName is empty');
+      //console.log('repoName is empty');
       return;
     }
 
@@ -130,7 +130,7 @@ const init = () => {
     if (!el) return;
 
     hideTooltip();
-    console.log('hideTooltip');
+    //console.log('hideTooltip');
   }, true);
 
   document.addEventListener('contextmenu', async (e) => {

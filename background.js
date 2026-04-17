@@ -19,19 +19,19 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 });
 
 // 创建context menu（可选，如果需要全局菜单）
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({
-    id: 'editGithubStarNote',
-    title: '编辑GitHub Star说明文字',
-    contexts: ['all']
-  });
-});
+// chrome.runtime.onInstalled.addListener(() => {
+//   chrome.contextMenus.create({
+//     id: 'editGithubStarNote',
+//     title: '编辑GitHub Star说明文字',
+//     contexts: ['all']
+//   });
+// });
 
-chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (info.menuItemId === 'editGithubStarNote') {
-    // 发送消息到content script
-    chrome.tabs.sendMessage(tab.id, {
-      action: 'openEditDialog'
-    });
-  }
-});
+// chrome.contextMenus.onClicked.addListener((info, tab) => {
+//   if (info.menuItemId === 'editGithubStarNote') {
+//     // 发送消息到content script
+//     chrome.tabs.sendMessage(tab.id, {
+//       action: 'openEditDialog'
+//     });
+//   }
+// });
