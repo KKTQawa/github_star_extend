@@ -20,7 +20,7 @@
   `github_star_note_${username}_${repoName}`，而 `username` 会从当前页面 URL 中自动解析  
 - 本地文件存储位置:  
   `C:\Users\<用户名>\AppData\Local\Microsoft\Edge\User Data\Default\Local Extension Settings\<扩展ID>`  
-  `C:\Users\wym\AppData\Local\Google\Chrome\User Data\Default\Local Extension Settings\`  
+  `C:\Users\<用户名>\AppData\Local\Google\Chrome\User Data\Default\Local Extension Settings\<扩展ID>`  
 - 目前只测试了 Edge 浏览器，且只支持本地存储
 
 ## 安装
