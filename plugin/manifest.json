@@ -5,7 +5,6 @@
   "description": "为 GitHub Star 项目添加自定义说明文字",
   "permissions": [
     "storage",
-    "contextMenus",
     "tabs",
     "activeTab"
   ],
@@ -14,7 +13,7 @@
   },
   "content_scripts": [
     {
-      "matches": ["https://github.com/KKTQawa?tab=stars*", "https://github.com/stars/KKTQawa/lists/*"],
+      "matches": ["https://github.com/*?tab=stars*", "https://github.com/stars/*/lists/*"],
       "js": ["content.js"],
       "run_at": "document_idle"
     }

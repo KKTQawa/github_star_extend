@@ -18,7 +18,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
 });
 
-// 创建context menu（可选，如果需要全局菜单）
+// 创建context menu
 // chrome.runtime.onInstalled.addListener(() => {
 //   chrome.contextMenus.create({
 //     id: 'editGithubStarNote',
