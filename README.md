@@ -18,10 +18,31 @@
 
 - 每个 GitHub 用户分开存储，也就是说对于每个 star 项目，存储键值为  
   `github_star_note_${username}_${repoName}`，而 `username` 会从当前页面 URL 中自动解析  
-- 本地文件存储位置:  
-  `C:\Users\<用户名>\AppData\Local\Microsoft\Edge\User Data\Default\Local Extension Settings\<扩展ID>`  
-  `C:\Users\<用户名>\AppData\Local\Google\Chrome\User Data\Default\Local Extension Settings\<扩展ID>`  
-- 目前只测试了 Edge 浏览器，且只支持本地存储
+- 目前只测试了 Edge 浏览器，只支持本地存储
+
+### 获取存储数据
+
+#### 方法一：
+使用levelDB工具读取`C:\Users\<用户名>\AppData\Local\Microsoft\Edge\User Data\Default\Local Extension Settings\<扩展ID>`或者`C:\Users\<用户名>\AppData\Local\Google\Chrome\User Data\Default\Local Extension Settings\<扩展ID>` 
+
+#### 方法二：
+打开浏览器控制台(F12)并选择层级top标签卡为‘Github Star Notes',然后复制粘贴以下代码:
+```javascript
+// 读取 chrome.storage.local 中所有数据
+chrome.storage.local.get(null, function(items) {
+    // 过滤出 github_star_note_ 开头的键
+    const githubStarNotes = {};
+    for (const key in items) {
+        if (key.startsWith('github_star_note_')) {
+            githubStarNotes[key] = items[key];
+        }
+    }
+    console.log(githubStarNotes);
+});
+```
+
+#### 方法三：
+使用DevTools(F12)的应用程序->扩展存储->本地存储查看
 
 ## 安装
 
@@ -31,6 +52,9 @@
 2. 打开 Edge 浏览器，进入 `edge://extensions/` (扩展管理页面)，打开开发人员模式
 3. 点击 `加载已解压的扩展程序` 按钮导入 /plugin 目录  
 
+### 方式二：
+[获取扩展](
+https://microsoftedge.microsoft.com/addons/detail/ehfafmfaphpgnckbgifmmmlmbimlhffi)
 
 ## 其他
 
