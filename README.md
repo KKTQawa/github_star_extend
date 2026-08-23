@@ -44,6 +44,9 @@ chrome.storage.local.get(null, function(items) {
 #### 方法三：
 使用DevTools(F12)的应用程序->扩展存储->本地存储查看
 
+#### 方法四：
+运行`python export2json.py --extension_id <扩展ID>`导出内容到data.json文件，默认extension_id参数为`eaimannnfglpdokjffikjpcdeljbjhfi`，同时将对应的LevelDB文件也复制到当前目录作为备份。
+
 ## 安装
 
 ### 方式一：源码安装
